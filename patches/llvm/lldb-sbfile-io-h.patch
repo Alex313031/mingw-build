@@ -1,0 +1,21 @@
+LLDB 23 added SBFile::OpenFdFromHandle(), which calls _open_osfhandle() on Windows
+without including <io.h>, where it is declared. MSVC's headers pull it in
+transitively; mingw-w64's don't, so liblldb fails to compile in the Windows-hosted
+(Phase 2) build: "use of undeclared identifier '_open_osfhandle'". Include <io.h>
+explicitly on Windows. Needed on LLVM 23.x.
+
+diff --git a/lldb/source/API/SBFile.cpp b/lldb/source/API/SBFile.cpp
+index ab8e6e1..8dd44da 100644
+--- a/lldb/source/API/SBFile.cpp
++++ b/lldb/source/API/SBFile.cpp
+@@ -11,6 +11,10 @@
+ #include "lldb/Host/File.h"
+ #include "lldb/Utility/Instrumentation.h"
+ 
++#ifdef _WIN32
++#include <io.h> // _open_osfhandle
++#endif
++
+ using namespace lldb;
+ using namespace lldb_private;
+ 
