@@ -3,12 +3,12 @@ of stamping it through the toolchain wrappers. lld normally defaults to 6.0
 (Vista), so its output refuses to load on older Windows; this patches
 lld/COFF/Config.h with a #if _WIN32_WINNT ladder so the default tracks the
 _WIN32_WINNT value lld is compiled with (the LLVM scripts pass -D_WIN32_WINNT,
-giving i586=4.0 / i686=5.0 / x86_64=5.2). Also makes COFFModuleDefinition parse
-.def version fields in any base, so hex 0x... works. Applied ungated -- the ladder
-is correct for any target.
+giving i586=4.0 / i686=5.0 / x86_64=5.2). Applied ungated -- the ladder is correct
+for any target. (The .def hex-version parsing this patch used to carry is upstream
+as of LLVM 23.)
 
 diff --git a/lld/COFF/Config.h b/lld/COFF/Config.h
-index 33a3bc6aa..d75e3a447 100644
+index f22d580..d5f3a22 100644
 --- a/lld/COFF/Config.h
 +++ b/lld/COFF/Config.h
 @@ -111,6 +111,39 @@ enum class BuildIDHash {
@@ -51,7 +51,7 @@ index 33a3bc6aa..d75e3a447 100644
  // Global configuration.
  struct Configuration {
    enum ManifestKind { Default, SideBySide, Embed, No };
-@@ -308,10 +341,10 @@ struct Configuration {
+@@ -311,10 +344,10 @@ struct Configuration {
    uint32_t minorImageVersion = 0;
    // If changing the default os/subsys version here, update the default in
    // the MinGW driver accordingly.
@@ -66,16 +66,3 @@ index 33a3bc6aa..d75e3a447 100644
    uint32_t timestamp = 0;
    uint32_t functionPadMin = 0;
    uint32_t timeTraceGranularity = 0;
-diff --git a/llvm/lib/Object/COFFModuleDefinition.cpp b/llvm/lib/Object/COFFModuleDefinition.cpp
-index 67b0dc4fa..f722191da 100644
---- a/llvm/lib/Object/COFFModuleDefinition.cpp
-+++ b/llvm/lib/Object/COFFModuleDefinition.cpp
-@@ -164,7 +164,7 @@ private:
- 
-   Error readAsInt(uint64_t *I) {
-     read();
--    if (Tok.K != Identifier || Tok.Value.getAsInteger(10, *I))
-+    if (Tok.K != Identifier || Tok.Value.getAsInteger(0, *I))
-       return createError("integer expected");
-     return Error::success();
-   }

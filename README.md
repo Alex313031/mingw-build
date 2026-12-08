@@ -36,7 +36,7 @@ See the [./patches](./patches/README.md) subdirectory for more info.
 * [MinGW-w64](https://mingw-w64.org) __14.x__ -> https://github.com/mingw-w64/mingw-w64/tree/v14.x
 * [Binutils](https://www.gnu.org/software/binutils/) + [GDB](https://sourceware.org/gdb/) __2.46__ -> https://github.com/RTEMS/sourceware-mirror-binutils-gdb/tree/binutils-2_46-branch
 * [GCC](https://gcc.gnu.org/) __16.x__ -> https://github.com/gcc-mirror/gcc/tree/releases/gcc-16
-* [LLVM](https://llvm.org/) __22.x__ -> https://github.com/llvm/llvm-project/tree/release/22.x
+* [LLVM](https://llvm.org/) __23.x__ -> https://github.com/llvm/llvm-project/tree/release/23.x
 
 ## Target Platforms
 

@@ -1,0 +1,37 @@
+libc++ 23 added std::text_encoding, whose Windows backend (__get_locale_encoding
+in locale_win32.cpp) maps a locale name to a code page with GetLocaleInfoEx(), a
+Vista+ API. mingw-w64 only declares it for _WIN32_WINNT >= 0x0600, so libc++ no
+longer COMPILES for an NT 4.0/2000/XP target, and a static import would stop any
+C++ program from loading there. On pre-Vista targets resolve the code page through
+the CRT instead: switch the thread to the locale (__locale_guard) and read
+___lc_codepage_func(), which mingw-w64 provides for every msvcrt. Self-guarding
+(_WIN32_WINNT < 0x0600), a no-op on Vista+ targets. Needed on LLVM 23.x.
+
+diff --git a/libcxx/src/support/win32/locale_win32.cpp b/libcxx/src/support/win32/locale_win32.cpp
+index c5117564..4af86cd7 100644
+--- a/libcxx/src/support/win32/locale_win32.cpp
++++ b/libcxx/src/support/win32/locale_win32.cpp
+@@ -273,6 +273,15 @@ const char* __get_locale_encoding(__locale_t loc) {
+     }
+   }
+ 
++#if defined(__MINGW32__) && defined(_WIN32_WINNT) && _WIN32_WINNT < 0x0600
++  // GetLocaleInfoEx is Vista+ (mingw-w64 does not even declare it below 0x0600,
++  // and a static import would stop a C++ program from loading on NT 4.0/2000/XP).
++  // Let the CRT resolve the name instead: switch this thread to the locale and
++  // ask for its code page. mingw-w64 supplies ___lc_codepage_func() for every
++  // msvcrt (emulated over the __lc_codepage data export where the DLL lacks it).
++  __locale_guard __g(loc);
++  return __codepage_name(::___lc_codepage_func());
++#else
+   wchar_t locale_wbuffer[LOCALE_NAME_MAX_LENGTH + 1]{};
+   wchar_t number_buffer[11]{};
+ 
+@@ -293,6 +302,7 @@ const char* __get_locale_encoding(__locale_t loc) {
+ 
+   unsigned int acp = std::wcstoul(number_buffer, nullptr, 10);
+   return __codepage_name(acp);
++#endif
+ }
+ 
+ //

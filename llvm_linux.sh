@@ -28,7 +28,7 @@
 # CMake flags. Raise the SIMD level or _WIN32_WINNT if a runtime won't build.
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="2.3.7"
+SCRIPTVER="2.3.8"
 
 export HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 ROOT_PATH="$HERE/build/linux_llvm"
@@ -41,7 +41,7 @@ MINGW_W64_URL="https://github.com/mingw-w64/mingw-w64" # https://git.code.sf.net
 LLVM_URL="https://github.com/llvm/llvm-project"
 # What branches to checkout
 MINGW_W64_BRANCH="v14.x"
-LLVM_BRANCH="release/22.x"
+LLVM_BRANCH="release/23.x"
 
 # Controls minimum Windows target, should always be set non-zero later.
 WIN32_WINNT="0"
@@ -320,6 +320,12 @@ apply_patches() {
   # used GetSystemInfo).
   execute "" "Failed to apply libcxx-thread-getsysteminfo.patch" \
       git apply --reject ../patches/libcxx-thread-getsysteminfo.patch
+  # libc++ 23's std::text_encoding backend calls GetLocaleInfoEx (Vista+), which
+  # mingw-w64 doesn't declare below 0x0600 -- so libc++ fails to compile for an
+  # NT 4.0/2000/XP target. The patch asks the CRT for the locale's code page
+  # instead (self-guarding on _WIN32_WINNT < 0x0600). Needed on LLVM 23.x.
+  execute "" "Failed to apply libcxx-text-encoding-pre-vista.patch" \
+      git apply --reject ../patches/libcxx-text-encoding-pre-vista.patch
   # Lets the Windows-hosted clang/lld/llvm-* LOAD on XP/2000 (inert here -- the
   # Windows lib/Support/*.inc isn't compiled in a Linux-hosted build). Gated < Win7
   # (0x0601): the patch also defers Win7 processor-group APIs, so a Vista (0x0600)
@@ -330,8 +336,8 @@ apply_patches() {
   fi
   # Bake the PE OS/subsystem version into lld's defaults instead of stamping it
   # via the wrappers: lld/COFF picks major/minor from _WIN32_WINNT at COMPILE
-  # time (so the clang/lld cmake below passes -D_WIN32_WINNT=$WIN32_WINNT). Also
-  # lets .def version fields be hex. Correct for any target -> applied ungated.
+  # time (so the clang/lld cmake below passes -D_WIN32_WINNT=$WIN32_WINNT).
+  # Correct for any target -> applied ungated.
   execute "" "Failed to apply llvm-coff-fixes.patch" \
       git apply --reject ../patches/llvm-coff-fixes.patch
   printf "${YEL}  Patching MinGW...${c0}\n"

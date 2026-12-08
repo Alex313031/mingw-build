@@ -40,7 +40,7 @@
 # legacy floor (no-SSE i586, NT 4.0/2000) is shared with the Linux-hosted script.
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="2.3.7"
+SCRIPTVER="2.3.8"
 
 export HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 ROOT_PATH="$HERE/build/win_llvm"
@@ -54,7 +54,7 @@ LLVM_URL="https://github.com/llvm/llvm-project"
 MAKE_URL="https://ftp.gnu.org/gnu/make" # GNU make tarballs
 # What branches to checkout
 MINGW_W64_BRANCH="v14.x"
-LLVM_BRANCH="release/22.x"
+LLVM_BRANCH="release/23.x"
 MAKE_VERSION="4.4.1"
 
 # Controls minimum Windows target, should always be set non-zero later.
@@ -347,6 +347,12 @@ apply_patches() {
   # used GetSystemInfo).
   execute "" "Failed to apply libcxx-thread-getsysteminfo.patch" \
       git apply --reject ../patches/libcxx-thread-getsysteminfo.patch
+  # libc++ 23's std::text_encoding backend calls GetLocaleInfoEx (Vista+), which
+  # mingw-w64 doesn't declare below 0x0600 -- so libc++ fails to compile for an
+  # NT 4.0/2000/XP target. The patch asks the CRT for the locale's code page
+  # instead (self-guarding on _WIN32_WINNT < 0x0600). Needed on LLVM 23.x.
+  execute "" "Failed to apply libcxx-text-encoding-pre-vista.patch" \
+      git apply --reject ../patches/libcxx-text-encoding-pre-vista.patch
   # Lets the Windows-hosted clang/lld/llvm-* LOAD on XP/2000. Gated < Win7
   # (0x0601): the patch also defers Win7 processor-group APIs, so a Vista (0x0600)
   # floor still needs it for the binary to load.
@@ -371,8 +377,8 @@ apply_patches() {
       git apply --reject ../patches/clang-directorywatcher-pre-vista.patch
   # Bake the PE OS/subsystem version into lld's defaults instead of stamping it
   # via the wrappers: lld/COFF picks major/minor from _WIN32_WINNT at COMPILE
-  # time (so the Phase 2 LLVM cmake passes -D_WIN32_WINNT=$WIN32_WINNT). Also
-  # lets .def version fields be hex. Correct for any target -> applied ungated.
+  # time (so the Phase 2 LLVM cmake passes -D_WIN32_WINNT=$WIN32_WINNT).
+  # Correct for any target -> applied ungated.
   execute "" "Failed to apply llvm-coff-fixes.patch" \
       git apply --reject ../patches/llvm-coff-fixes.patch
   # Resolve libunwind's EnumProcessModules dynamically so it carries no static

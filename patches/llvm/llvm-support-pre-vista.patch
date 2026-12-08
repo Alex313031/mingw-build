@@ -7,6 +7,8 @@ does for PrefetchVirtualMemory / SetThreadInformation), with a fallback:
 
   Path.inc:
     - GetFinalPathNameByHandleW (Vista): realPathFromHandle fails soft.
+    - CreateSymbolicLinkW (Vista; new use in LLVM 23 create_symlink): resolved
+      dynamically, reports not-implemented so create_link() hard-links instead.
     - SetFileInformationByHandle (Vista): rename() uses MoveFileExW by path.
     - SHGetKnownFolderPath (Vista): falls back to SHGetFolderPathW + CSIDL.
     - SHCreateItemFromIDList (Vista): remove_directories -> SHFileOperationW.
@@ -38,7 +40,7 @@ The psapi imports (K32EnumProcessModules / K32GetProcessMemoryInfo) are handled
 separately by building with -DPSAPI_VERSION=1, not by this patch.
 
 diff --git a/llvm/lib/Support/Windows/Memory.inc b/llvm/lib/Support/Windows/Memory.inc
-index 93a32111e..9eb511a80 100644
+index 93a32111..9eb511a8 100644
 --- a/llvm/lib/Support/Windows/Memory.inc
 +++ b/llvm/lib/Support/Windows/Memory.inc
 @@ -62,7 +62,16 @@ static size_t getAllocationGranularity() {
@@ -60,10 +62,40 @@ index 93a32111e..9eb511a80 100644
      OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
                       &Token);
 diff --git a/llvm/lib/Support/Windows/Path.inc b/llvm/lib/Support/Windows/Path.inc
-index 97dd75a74..06eef0405 100644
+index d149cd44..2310b9eb 100644
 --- a/llvm/lib/Support/Windows/Path.inc
 +++ b/llvm/lib/Support/Windows/Path.inc
-@@ -448,18 +448,52 @@ std::error_code is_local(const Twine &path, bool &result) {
+@@ -379,9 +379,19 @@ std::error_code create_symlink(const Twine &to, const Twine &from) {
+     Flags |= SYMBOLIC_LINK_FLAG_DIRECTORY;
+   }
+ 
++  // CreateSymbolicLinkW is Vista+; resolve it dynamically so clang/lld still
++  // LOAD on Windows XP/2000. When absent, report "not implemented" so that
++  // create_link() falls back to a hard link.
++  using CreateSymbolicLinkW_t = BOOLEAN(WINAPI *)(LPCWSTR, LPCWSTR, DWORD);
++  static CreateSymbolicLinkW_t CreateSymbolicLinkWFn =
++      reinterpret_cast<CreateSymbolicLinkW_t>(::GetProcAddress(
++          ::GetModuleHandleW(L"kernel32.dll"), "CreateSymbolicLinkW"));
++  if (!CreateSymbolicLinkWFn)
++    return mapWindowsError(ERROR_CALL_NOT_IMPLEMENTED);
++
+   // Try with SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE first, which works
+   // in non-UWP programs and when Developer Mode is enabled on Windows 10+.
+-  if (::CreateSymbolicLinkW(WideFrom.begin(), WideTo.begin(),
++  if (CreateSymbolicLinkWFn(WideFrom.begin(), WideTo.begin(),
+                             Flags |
+                                 SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE))
+     return std::error_code();
+@@ -389,7 +399,7 @@ std::error_code create_symlink(const Twine &to, const Twine &from) {
+   // If the flag is not recognized (older Windows), retry without it.
+   DWORD Err = ::GetLastError();
+   if (Err == ERROR_INVALID_PARAMETER) {
+-    if (::CreateSymbolicLinkW(WideFrom.begin(), WideTo.begin(), Flags))
++    if (CreateSymbolicLinkWFn(WideFrom.begin(), WideTo.begin(), Flags))
+       return std::error_code();
+     Err = ::GetLastError();
+   }
+@@ -509,18 +519,52 @@ std::error_code is_local(const Twine &path, bool &result) {
    return is_local_internal(WidePath, result);
  }
  
@@ -119,7 +151,7 @@ index 97dd75a74..06eef0405 100644
    }
    Buffer.truncate(CountChars);
    if (CountChars == 0)
-@@ -501,6 +535,9 @@ std::error_code is_local(int FD, bool &Result) {
+@@ -562,6 +606,9 @@ std::error_code is_local(int FD, bool &Result) {
  }
  
  static std::error_code setDeleteDisposition(HANDLE Handle, bool Delete) {
@@ -129,7 +161,7 @@ index 97dd75a74..06eef0405 100644
    // Clear the FILE_DISPOSITION_INFO flag first, before checking if it's a
    // network file. On Windows 7 the function realPathFromHandle() below fails
    // if the FILE_DISPOSITION_INFO flag was already set to 'DeleteFile = true' by
-@@ -538,6 +575,9 @@ static std::error_code setDeleteDisposition(HANDLE Handle, bool Delete) {
+@@ -599,6 +646,9 @@ static std::error_code setDeleteDisposition(HANDLE Handle, bool Delete) {
  
  static std::error_code rename_internal(HANDLE FromHandle, const Twine &To,
                                         bool ReplaceIfExists) {
@@ -139,7 +171,7 @@ index 97dd75a74..06eef0405 100644
    SmallVector<wchar_t, 0> ToWide;
    if (auto EC = widenPath(To, ToWide))
      return EC;
-@@ -664,6 +704,19 @@ std::error_code rename(const Twine &From, const Twine &To) {
+@@ -725,6 +775,19 @@ std::error_code rename(const Twine &From, const Twine &To) {
    if (std::error_code EC = widenPath(From, WideFrom))
      return EC;
  
@@ -159,7 +191,7 @@ index 97dd75a74..06eef0405 100644
    ScopedFileHandle FromHandle;
    // Retry this a few times to defeat badly behaved file system scanners.
    for (unsigned Retry = 0; Retry != 200; ++Retry) {
-@@ -1551,6 +1604,28 @@ std::error_code remove_directories(const Twine &path, bool IgnoreErrors) {
+@@ -1630,6 +1693,28 @@ std::error_code remove_directories(const Twine &path, bool IgnoreErrors) {
    Path16.push_back(0);
    Path16.push_back(0);
  
@@ -188,7 +220,7 @@ index 97dd75a74..06eef0405 100644
    HRESULT HR;
    do {
      HR =
-@@ -1570,7 +1645,7 @@ std::error_code remove_directories(const Twine &path, bool IgnoreErrors) {
+@@ -1649,7 +1734,7 @@ std::error_code remove_directories(const Twine &path, bool IgnoreErrors) {
      PIDLIST_ABSOLUTE PIDL = ILCreateFromPathW(Path16.data());
      llvm::scope_exit FreePIDL([&PIDL] { ILFree(PIDL); });
      IShellItem *ShItem = NULL;
@@ -197,7 +229,7 @@ index 97dd75a74..06eef0405 100644
      if (FAILED(HR))
        break;
      llvm::scope_exit ShItemRelease([&ShItem] { ShItem->Release(); });
-@@ -1652,12 +1727,46 @@ std::error_code real_path(const Twine &path, SmallVectorImpl<char> &dest,
+@@ -1828,12 +1913,46 @@ std::error_code readlink(const Twine &path, SmallVectorImpl<char> &dest) {
  namespace path {
  static bool getKnownFolderPath(KNOWNFOLDERID folderId,
                                 SmallVectorImpl<char> &result) {
@@ -248,10 +280,10 @@ index 97dd75a74..06eef0405 100644
      llvm::sys::path::make_preferred(result);
    return ok;
 diff --git a/llvm/lib/Support/Windows/Signals.inc b/llvm/lib/Support/Windows/Signals.inc
-index eec112e5a..f400ae679 100644
+index ec55af04..8a506a9e 100644
 --- a/llvm/lib/Support/Windows/Signals.inc
 +++ b/llvm/lib/Support/Windows/Signals.inc
-@@ -604,6 +604,27 @@ static HKEY FindWERKey(const llvm::Twine &RegistryLocation) {
+@@ -605,6 +605,27 @@ static HKEY FindWERKey(const llvm::Twine &RegistryLocation) {
    return Key;
  }
  
@@ -279,7 +311,7 @@ index eec112e5a..f400ae679 100644
  /// Populate ResultDirectory with the value for "DumpFolder" for a given
  /// Windows Registry key.
  ///
-@@ -617,13 +638,13 @@ static bool GetDumpFolder(HKEY Key,
+@@ -618,13 +639,13 @@ static bool GetDumpFolder(HKEY Key,
  
    DWORD BufferLengthBytes = 0;
  
@@ -295,7 +327,7 @@ index eec112e5a..f400ae679 100644
                                        NULL, Buffer.data(), &BufferLengthBytes))
      return false;
  
-@@ -664,14 +685,14 @@ static bool GetDumpType(HKEY Key, MINIDUMP_TYPE &ResultType) {
+@@ -665,14 +686,14 @@ static bool GetDumpType(HKEY Key, MINIDUMP_TYPE &ResultType) {
  
    DWORD DumpType;
    DWORD TypeSize = sizeof(DumpType);
@@ -313,7 +345,7 @@ index eec112e5a..f400ae679 100644
                                          &TypeSize))
        return false;
 diff --git a/llvm/lib/Support/Windows/Threading.inc b/llvm/lib/Support/Windows/Threading.inc
-index 86e46b99c..0690a3c03 100644
+index 9186e277..cf01a961 100644
 --- a/llvm/lib/Support/Windows/Threading.inc
 +++ b/llvm/lib/Support/Windows/Threading.inc
 @@ -49,7 +49,41 @@ void llvm_thread_detach_impl(HANDLE hThread) {
@@ -359,7 +391,7 @@ index 86e46b99c..0690a3c03 100644
  
  DWORD llvm_thread_get_current_id_impl() { return ::GetCurrentThreadId(); }
  
-@@ -168,15 +202,59 @@ struct ProcessorGroup {
+@@ -169,15 +203,59 @@ struct ProcessorGroup {
    }
  };
  
@@ -421,7 +453,7 @@ index 86e46b99c..0690a3c03 100644
    if (R) {
      auto *End =
          (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *)((uint8_t *)Info + Len);
-@@ -193,8 +271,11 @@ static bool IterateProcInfo(LOGICAL_PROCESSOR_RELATIONSHIP Relationship, F Fn) {
+@@ -194,8 +272,11 @@ static bool IterateProcInfo(LOGICAL_PROCESSOR_RELATIONSHIP Relationship, F Fn) {
  }
  
  static std::optional<std::vector<USHORT>> getActiveGroups() {
@@ -434,7 +466,7 @@ index 86e46b99c..0690a3c03 100644
      return std::nullopt;
  
    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER)
-@@ -202,7 +283,7 @@ static std::optional<std::vector<USHORT>> getActiveGroups() {
+@@ -203,7 +284,7 @@ static std::optional<std::vector<USHORT>> getActiveGroups() {
  
    std::vector<USHORT> Groups;
    Groups.resize(Count);
@@ -443,9 +475,9 @@ index 86e46b99c..0690a3c03 100644
      return std::nullopt;
  
    return Groups;
-@@ -212,6 +293,26 @@ static ArrayRef<ProcessorGroup> getProcessorGroups() {
+@@ -213,6 +294,26 @@ static llvm::ArrayRef<ProcessorGroup> getProcessorGroups() {
    auto computeGroups = []() {
-     SmallVector<ProcessorGroup, 4> Groups;
+     llvm::SmallVector<ProcessorGroup, 4> Groups;
  
 +    // Pre-Win7 has no processor-group APIs; synthesize a single group from the
 +    // legacy SYSTEM_INFO so core/thread counting still works (one group, no
@@ -470,7 +502,7 @@ index 86e46b99c..0690a3c03 100644
      auto HandleGroup = [&](SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *ProcInfo) {
        GROUP_RELATIONSHIP &El = ProcInfo->Group;
        for (unsigned J = 0; J < El.ActiveGroupCount; ++J) {
-@@ -340,12 +441,22 @@ void llvm::ThreadPoolStrategy::apply_thread_strategy(
+@@ -341,12 +442,22 @@ void llvm::ThreadPoolStrategy::apply_thread_strategy(
    GROUP_AFFINITY Affinity{};
    Affinity.Group = Groups[*Socket].ID;
    Affinity.Mask = Groups[*Socket].Affinity;
@@ -496,10 +528,10 @@ index 86e46b99c..0690a3c03 100644
    static unsigned All =
        aggregate(getProcessorGroups(),
 diff --git a/llvm/lib/Support/raw_socket_stream.cpp b/llvm/lib/Support/raw_socket_stream.cpp
-index f71631730..63e251130 100644
+index 50fc680a..37f7bc41 100644
 --- a/llvm/lib/Support/raw_socket_stream.cpp
 +++ b/llvm/lib/Support/raw_socket_stream.cpp
-@@ -242,7 +242,19 @@ manageTimeout(const std::chrono::milliseconds &Timeout,
+@@ -268,7 +268,19 @@ manageTimeout(const std::chrono::milliseconds &Timeout,
        RemainingTimeout = Timeout - TotalElapsedTime;
      }
  #ifdef _WIN32
@@ -521,10 +553,10 @@ index f71631730..63e251130 100644
             getLastSocketErrorCode() == std::errc::interrupted);
  #else
 diff --git a/llvm/tools/llvm-ar/llvm-ar.cpp b/llvm/tools/llvm-ar/llvm-ar.cpp
-index 320a903b5..160155fcf 100644
+index 38f929f6..c0013d89 100644
 --- a/llvm/tools/llvm-ar/llvm-ar.cpp
 +++ b/llvm/tools/llvm-ar/llvm-ar.cpp
-@@ -567,8 +567,29 @@ static bool comparePaths(StringRef Path1, StringRef Path2) {
+@@ -577,8 +577,29 @@ static bool comparePaths(StringRef Path1, StringRef Path2) {
    failIfError(sys::windows::UTF8ToUTF16(normalizePath(Path1), WPath1));
    failIfError(sys::windows::UTF8ToUTF16(normalizePath(Path2), WPath2));
  
