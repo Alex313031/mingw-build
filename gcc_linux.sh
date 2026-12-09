@@ -47,6 +47,7 @@ JOB_COUNT=$(getconf _NPROCESSORS_ONLN)
 
 IS_DEBUG=false
 USE_MMX=false
+USE_SSE=false
 USE_SSE2=false
 USE_SSE3=false
 USE_SSE41=false
@@ -70,8 +71,8 @@ Usage:
   $SCRIPTNAME <arch> [options]
 
 Archs:
-  i586         - Windows 32-bit for old CPUs without SSE (Intel Pentium (MMX), Pentium II, AMD K5, K6, K7)
-  i686 | x32   - Windows 32-bit for CPUs with SSE (Intel Pentium III and newer, Athlon XP and newer)
+  i586         - Windows 32-bit for old CPUs without MMX or SSE (Intel Pentium, AMD K5 and newer)
+  i686 | x32   - Windows 32-bit for CPUs with MMX but no SSE (Intel Pentium II, AMD Athlon and newer)
   x86_64 | x64 - Windows 64-bit for CPUs with SSE2 (Intel Prescott, AMD K8 and newer)
   arm64 | aarch64 | --arm - Windows on ARM 64-bit (ARMv8-A, Windows 10+, UCRT). Experimental:
                  GCC 16's aarch64-w64-mingw32 target has solid C, but C++ exceptions/SEH
@@ -107,6 +108,7 @@ Options:
 Compilation Flags:
   --debug                     Create a debug build (default is release mode).
   --mmx                       Compile with MMX, only has an effect on i586 builds. (default: $USE_MMX)
+  --sse                       Compile with SSE, only has an effect on i686 builds. (default: $USE_SSE)
   --sse2                      Compile with SSE2, only has an effect on i686 builds. (default: $USE_SSE2)
   --sse3                      Compile with SSE3, i686 & x86_64 (default: $USE_SSE3)
   --sse41                     Compile with SSE4.1, i686 & x86_64 (default: $USE_SSE41)
@@ -540,19 +542,26 @@ build() {
   elif [ "$arch" = "i686" ]; then
     # higher SSE levels imply the lower ones; use local copies so we never
     # mutate the global USE_* flags between successive arch builds
-    local sse2=$USE_SSE2 sse3=$USE_SSE3 sse41=$USE_SSE41 sse42=$USE_SSE42
+    local sse=$USE_SSE sse2=$USE_SSE2 sse3=$USE_SSE3 sse41=$USE_SSE41 sse42=$USE_SSE42
     [ "$sse42" = true ] && sse41=true
     [ "$sse41" = true ] && sse3=true
     [ "$sse3"  = true ] && sse2=true
+    [ "$sse2"  = true ] && sse=true
 
-    local SIMD_FLAGS="-mfpmath=sse -mmmx"
+    # Baseline is MMX only (Pentium II class): x87 math, no SSE. FXSR is left
+    # off too -- the first Pentium II (Klamath) lacks FXSAVE/FXRSTOR. --sse and
+    # up opt back into SSE math.
+    local SIMD_FLAGS=""
     local MARCH=""
     if [ "$sse2" = true ]; then
-      SIMD_FLAGS+=" -mfxsr -msse2"
+      SIMD_FLAGS="-mfpmath=sse -mmmx -mfxsr -msse2"
       MARCH="pentium4"
-    else
-      SIMD_FLAGS+=" -mfxsr -msse"
+    elif [ "$sse" = true ]; then
+      SIMD_FLAGS="-mfpmath=sse -mmmx -mfxsr -msse"
       MARCH="pentium3"
+    else
+      SIMD_FLAGS="-mfpmath=387 -mmmx -mno-fxsr -mno-sse -mno-sse2"
+      MARCH="pentium2"
     fi
     if [ "$sse3" = true ]; then
       SIMD_FLAGS+=" -msse3"
@@ -566,7 +575,8 @@ build() {
       SIMD_FLAGS+=" -mssse3 -msse4.2"
       MARCH="nehalem"
     fi
-    local VERSION_FLAGS="USE_SSE2=$sse2
+    local VERSION_FLAGS="USE_SSE=$sse
+USE_SSE2=$sse2
 USE_SSE3=$sse3
 USE_SSE41=$sse41
 USE_SSE42=$sse42"
@@ -1149,6 +1159,9 @@ while :; do
     --mmx)
         WANT_MMX=1
         ;;
+    --sse)
+        WANT_SSE=1
+        ;;
     --sse2)
         WANT_SSE2=1
         ;;
@@ -1343,6 +1356,9 @@ fi
 
 if [ "$BUILD_I686" ]; then
   [ "$GOT_WIN32_WINNT" ] || WIN32_WINNT="0x0500"
+  if [ "$WANT_SSE" ]; then
+    USE_SSE=true
+  fi
   if [ "$WANT_SSE2" ]; then
     USE_SSE2=true
   fi
