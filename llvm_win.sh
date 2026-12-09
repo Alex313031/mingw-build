@@ -400,6 +400,11 @@ apply_patches() {
   # behavioral/diagnostic, does NOT fix load-time imports.
   execute "" "Failed to apply llvm-extra.patch" \
       git apply --reject ../patches/llvm-extra.patch
+  # lldb 23's SBFile.cpp calls _open_osfhandle() without including <io.h>; MSVC
+  # gets it transitively, mingw-w64 doesn't, so liblldb fails to compile in the
+  # Phase 2 (Windows-hosted) build. Needed on LLVM 23.x.
+  execute "" "Failed to apply lldb-sbfile-io-h.patch" \
+      git apply --reject ../patches/lldb-sbfile-io-h.patch
   printf "${YEL}  Patching MinGW...${c0}\n"
   change_dir "$SRC_PATH/mingw-w64"
   execute "" "Failed to apply mingw-gendef-silent.patch" \
