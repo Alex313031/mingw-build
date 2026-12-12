@@ -278,6 +278,21 @@ int XMAIN(int argc, xchar **argv) {
     newargv[n++] = (xchar *)XL("assembler");
     newargv[n++] = (xchar *)XL("-c");
   }
+  if (!XSTRCMP(real, XL("ld.lld"))) {
+    /* ld.lld is the ELF linker unless told otherwise; "-m <PE emulation>"
+     * switches it to the MinGW (PE/COFF) driver for this toolchain's target.
+     * Besides linking PE at all, libtool needs this: it greps `ld --help` for
+     * "auto-import" to decide whether shared libraries can be built. The
+     * target is first on the command line, so a user-supplied -m still wins. */
+    const xchar *t = WTARGET;
+    const xchar *emul = XL("i386pe");
+    if (t[0] == XL('x'))
+      emul = XL("i386pep"); /* x86_64-w64-mingw32 */
+    else if (t[0] == XL('a'))
+      emul = XL("arm64pe"); /* aarch64-w64-mingw32 */
+    newargv[n++] = (xchar *)XL("-m");
+    newargv[n++] = (xchar *)emul;
+  }
   if (msvc) {
     /* clang-cl parses cl.exe syntax; -target pins the mingw env, /Zl drops the
      * MSVC default-lib directives so objects link with <triple>-clang++. No
