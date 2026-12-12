@@ -46,6 +46,7 @@ The x86_64 (x64) build targets Windows Server 2003 by default. It has SSE2 instr
 The arm64 (aarch64) build targets ARMv8-A and Windows 10+ with the UCRT. Request it with `--arm` (or the `arm64`/`aarch64` arch keyword); `--all` covers only the three x86 archs.  
 
  - There are flags to control the minimum Windows target, and to adjust SIMD options, all the way from SSE to SSE4 to AVX, AVX2, and (experimental) AVX-512
+ - The LLVM toolchains ship a clang config file (`bin/<arch>-w64-windows-gnu.cfg`) holding the `-march` the toolchain was built with, so that baseline is also the default for your own code (stock clang would default 32-bit targets to Pentium 4/SSE2). Your own `-march=`/`-msse*` flags still override it; `--no-default-config` disables it.
  - arm64 is a cross TARGET in all four scripts: the toolchain itself always runs on x64 (Linux x64 for the `*_linux` scripts, x64 Windows .exe for the `*_win`
    scripts — which also run on a WoA box via its built-in x64 emulation). The LLVM flavor supports the target fully; the GCC flavor's aarch64-w64-mingw32
    target has solid C but no C++ exceptions/SEH yet (upstream work, expected around GCC 17), and no `_Decimal32`/`_Decimal64`/`_Decimal128` (libbid does not

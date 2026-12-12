@@ -17,7 +17,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="2.3.9"
+SCRIPTVER="2.4.0"
 
 export HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 ROOT_PATH="$HERE/build/win_gcc"
@@ -72,7 +72,7 @@ Usage:
   $SCRIPTNAME <arch> [options]
 
 Archs:
-  i586         - Windows 32-bit for old CPUs without SSE (Intel Pentium (MMX), Pentium II, AMD K5, K6, K7)
+  i586         - Windows 32-bit for old CPUs without MMX or SSE (Intel Pentium, AMD K5 and newer)
   i686 | x32   - Windows 32-bit for CPUs with SSE (Intel Pentium III and newer, Athlon XP and newer)
   x86_64 | x64 - Windows 64-bit for CPUs with SSE2 (Intel Prescott, AMD K8 and newer)
   arm64 | aarch64 | --arm - Windows on ARM 64-bit TARGET (ARMv8-A, Windows 10+, UCRT).
