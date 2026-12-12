@@ -28,7 +28,7 @@
 # CMake flags. Raise the SIMD level or _WIN32_WINNT if a runtime won't build.
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="2.4.0"
+SCRIPTVER="2.4.1"
 
 export HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 ROOT_PATH="$HERE/build/linux_llvm"
@@ -842,6 +842,8 @@ USE_AVX512=$avx512"
   # passes) so they are unaffected. (clang++/clang-cl ride with the clang
   # component; llvm-ranlib/llvm-lib/llvm-dlltool/llvm-strip/llvm-addr2line are
   # symlinks listed by their own name.)
+  # llvm-ml (+ its llvm-ml64 symlink) is LLVM's MASM-compatible assembler, for
+  # projects that carry ml/ml64-syntax .asm sources; x86/x64 only.
   #
   # ASYMMETRY: this Linux-hosted toolchain ships llvm-mt (the Windows manifest
   # tool), which needs libxml2. The host's libxml2 is fine here because these are
@@ -851,7 +853,7 @@ USE_AVX512=$avx512"
   # cross-building a static, XP-safe libxml2 isn't worth it for one rarely-used
   # tool. So llvm-mt is the one distribution component that differs between the
   # two LLVM scripts.
-  local llvm_dist="clang;clang-resource-headers;clang-format;clang-scan-deps;clang-tidy;lld;llvm-ar;llvm-ranlib;llvm-lib;llvm-dlltool;llvm-nm;llvm-objcopy;llvm-strip;llvm-objdump;llvm-windres;llvm-rc;llvm-cvtres;llvm-addr2line;llvm-symbolizer;llvm-strings;llvm-cxxfilt;llvm-readobj;llvm-size;llvm-dwarfdump;llvm-profdata;llvm-cov;llvm-mt;lldb;liblldb"
+  local llvm_dist="clang;clang-resource-headers;clang-format;clang-scan-deps;clang-tidy;lld;llvm-ar;llvm-ranlib;llvm-lib;llvm-dlltool;llvm-nm;llvm-objcopy;llvm-strip;llvm-objdump;llvm-windres;llvm-rc;llvm-cvtres;llvm-ml;llvm-ml64;llvm-addr2line;llvm-symbolizer;llvm-strings;llvm-cxxfilt;llvm-readobj;llvm-size;llvm-dwarfdump;llvm-profdata;llvm-cov;llvm-mt;lldb;liblldb"
 
   execute "($arch): Configuring LLVM (clang + lld)" "Configuring LLVM failed" \
       cmake -G Ninja "$SRC_PATH/llvm-project/llvm" \

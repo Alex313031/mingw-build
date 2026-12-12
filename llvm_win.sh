@@ -40,7 +40,7 @@
 # legacy floor (no-SSE i586, NT 4.0/2000) is shared with the Linux-hosted script.
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="2.4.0"
+SCRIPTVER="2.4.1"
 
 export HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 ROOT_PATH="$HERE/build/win_llvm"
@@ -1246,6 +1246,8 @@ build_phase2_windows() {
   # symlinks listed by their own name.) Only Phase 2 (the shipped, Windows-hosted
   # toolchain) is trimmed; Phase 1 stays a full install since it is the bootstrap
   # compiler used to cross-build Phase 2.
+  # llvm-ml (+ its llvm-ml64 symlink) is LLVM's MASM-compatible assembler, for
+  # projects that carry ml/ml64-syntax .asm sources; x86/x64 only.
   #
   # ASYMMETRY: unlike the Linux-hosted toolchain (llvm_linux.sh), this list
   # has NO llvm-mt. llvm-mt (the Windows manifest tool) needs libxml2, which is
@@ -1269,7 +1271,7 @@ build_phase2_windows() {
   # compiler-rt are static-only), so dropping -static makes libc++ dynamic --
   # and winpthreads with it (libwinpthread-1.dll, see the Phase 1 winpthreads
   # note: one shared copy for all modules); everything else stays static.
-  local llvm_dist="LLVM;clang-cpp;clang;clang-resource-headers;clang-format;clang-scan-deps;clang-tidy;lld;llvm-ar;llvm-ranlib;llvm-lib;llvm-dlltool;llvm-nm;llvm-objcopy;llvm-strip;llvm-objdump;llvm-windres;llvm-rc;llvm-cvtres;llvm-addr2line;llvm-symbolizer;llvm-strings;llvm-cxxfilt;llvm-readobj;llvm-size;llvm-dwarfdump;llvm-profdata;llvm-cov;lldb;liblldb"
+  local llvm_dist="LLVM;clang-cpp;clang;clang-resource-headers;clang-format;clang-scan-deps;clang-tidy;lld;llvm-ar;llvm-ranlib;llvm-lib;llvm-dlltool;llvm-nm;llvm-objcopy;llvm-strip;llvm-objdump;llvm-windres;llvm-rc;llvm-cvtres;llvm-ml;llvm-ml64;llvm-addr2line;llvm-symbolizer;llvm-strings;llvm-cxxfilt;llvm-readobj;llvm-size;llvm-dwarfdump;llvm-profdata;llvm-cov;lldb;liblldb"
   execute "($arch P2): Configuring Windows-hosted LLVM" "Configuring Windows LLVM failed" \
       cmake -G Ninja "$SRC_PATH/llvm-project/llvm" \
       -DCMAKE_BUILD_TYPE=Release \
