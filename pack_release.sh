@@ -43,7 +43,7 @@
 # The originals are never modified; results land in the output directory.
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="2.4.1"
+SCRIPTVER="2.4.2"
 
 # Colors
 YEL='\033[1;33m' # Yellow

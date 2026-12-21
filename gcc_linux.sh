@@ -17,7 +17,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 SCRIPTNAME=$(basename "$0")
-SCRIPTVER="2.4.1"
+SCRIPTVER="2.4.2"
 
 export HERE=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 ROOT_PATH="$HERE/build/linux_gcc"
@@ -29,10 +29,12 @@ LOG_FILE="$ROOT_PATH/build.log"
 MINGW_W64_URL="https://github.com/mingw-w64/mingw-w64" # https://git.code.sf.net/p/mingw-w64/mingw-w64
 BINUTILS_URL="https://github.com/rtems/sourceware-mirror-binutils-gdb" # https://git.sr.ht/~sourceware/binutils-gdb
 GCC_URL="https://github.com/gcc-mirror/gcc" # https://git.sr.ht/~sourceware/gcc
+UASM_URL="https://github.com/Terraspace/UASM" # MASM-compatible assembler
 # What branches to checkout
 MINGW_W64_BRANCH="v14.x"
 BINUTILS_BRANCH="binutils-2_47-branch"
 GCC_BRANCH="releases/gcc-16"
+UASM_BRANCH="v2.62" # a release tag
 
 # Controls minimum Windows target, should always be set non-zero later.
 WIN32_WINNT="0"
@@ -101,6 +103,8 @@ Options:
   --gcc-branch <branch>       Set GCC branch, (default: $GCC_BRANCH)
   --mingw-url <url>           Set MinGW-w64 source url, (default: $MINGW_W64_URL)
   --mingw-branch <branch>     Set MinGW-w64 branch, (default: $MINGW_W64_BRANCH)
+  --uasm-url <url>            Set UASM (MASM-compatible assembler) source url, (default: $UASM_URL)
+  --uasm-branch <branch>      Set UASM branch or tag, (default: $UASM_BRANCH)
   --crtlib <runtime>          Set MinGW Linked CRT (crtdll, msvcrt, ucrt); should usually be left alone. (default: $LINKED_RUNTIME)
   --win32-winnt <version>     Set default _WIN32_WINNT value for minimum Windows version target. (default: $WIN32_WINNT)
 
@@ -267,9 +271,83 @@ download_sources() {
       git clone $git_progress --depth 1 -b "$GCC_BRANCH" \
       "$GCC_URL" gcc
 
+  download_uasm
+
   execute "Copying config.guess..." "" \
       cp -fv ${HERE}/assets/config.guess ./
   printf "${GRE}Done downloading sources!${c0}\n"
+}
+
+# Clone the UASM source (MASM-compatible assembler) into src/uasm.
+download_uasm() {
+  local git_progress=""
+  [ "$VERBOSE" == "1" ] && git_progress="--progress"
+  change_dir "$SRC_PATH"
+  remove_path "$SRC_PATH/uasm"
+  execute "Cloning UASM source..." "Unable to clone UASM, to use another mirror: --uasm-url <url>" \
+      git clone $git_progress --depth 1 -b "$UASM_BRANCH" \
+      "$UASM_URL" uasm
+}
+
+# Apply the UASM patches straight from patches/uasm. Separate from
+# apply_patches so it can also run on its own, see ensure_uasm_source. Does
+# nothing if src/uasm is missing (ensure_uasm_source fetches and patches it
+# later) or already patched (so being reached twice in one run is harmless).
+apply_uasm_patches() {
+  [ -d "$SRC_PATH/uasm" ] || return 0
+  local patch="$HERE/patches/uasm/uasm-option-segment-h.patch"
+  git -C "$SRC_PATH/uasm" apply --reverse --check "$patch" 2>/dev/null && return 0
+  printf "${YEL}  Patching UASM...${c0}\n"
+  change_dir "$SRC_PATH/uasm"
+  # option.c calls DefineFlatGroup() without including segment.h. An implicit
+  # function declaration, which GCC 14+ rejects outright.
+  execute "" "Failed to apply uasm-option-segment-h.patch" \
+      git apply --reject "$patch"
+}
+
+# A src/ tree kept from before UASM was added (-c / --incremental) has no
+# src/uasm. Fetch and patch just that, instead of failing the build at the end
+# or forcing a full re-download of everything else.
+ensure_uasm_source() {
+  [ -d "$SRC_PATH/uasm" ] && return 0
+  log "${YEL}NOTE: cached sources have no UASM, fetching it.${c0}\n"
+  download_uasm
+  apply_uasm_patches
+  change_dir "$HERE"
+}
+
+# Build UASM, the MASM-compatible assembler (ml/ml64 syntax: 16/32/64-bit x86,
+# COFF/OMF/ELF/BIN output). GNU as only takes AT&T/Intel GAS syntax, so without
+# this the GCC toolchains have nothing for projects that carry MASM sources.
+#
+# Upstream ships makefiles for MSVC, Open Watcom and Linux only -- none for
+# MinGW -- but the build is just "compile every .c, link", so that is done here
+# directly, for either host. Left out, as in upstream's own object lists:
+# trmem.c (debug allocator for TRMEM builds) and procJWasm.c (unused older copy
+# of proc.c). The flags that matter come from upstream's Linux makefile:
+# -funsigned-char (its bool and char handling assume it), -fno-strict-aliasing,
+# gnu99. Pure C on top of the C runtime, no direct Win32 API use, so the .exe
+# runs wherever the rest of the toolchain does.
+# $1 = arch (for messages), $2 = C compiler, $3 = platform define (__UNIX__ for
+# a Linux host, __NT__ for Windows), $4 = CFLAGS, $5 = LDFLAGS, $6 = build dir,
+# $7 = output binary
+build_uasm() {
+  local arch="$1" cc="$2" platdef="$3" cflags="$4" ldflags="$5" blddir="$6" out="$7"
+  create_dir "$blddir"
+  execute "($arch): Building UASM" "Building UASM failed" \
+      compile_uasm "$cc" "$platdef" "$cflags" "$ldflags" "$blddir" "$out"
+}
+
+# The actual compile + link behind build_uasm (a function so execute() can log
+# it as one step). One compiler process per source file, $JOB_COUNT at a time.
+compile_uasm() {
+  local cc="$1" platdef="$2" cflags="$3" ldflags="$4" blddir="$5" out="$6"
+  local src="$SRC_PATH/uasm"
+  local uflags="-std=gnu99 -funsigned-char -fno-strict-aliasing -w -DNDEBUG -D$platdef -I$src/H"
+  rm -f "$blddir"/*.o
+  ( cd "$src" && ls *.c | grep -vxE 'trmem\.c|procJWasm\.c' | sed 's/\.c$//' | \
+      xargs -P "$JOB_COUNT" -I{} "$cc" $cflags $uflags -c "{}.c" -o "$blddir/{}.o" ) || return 1
+  "$cc" $cflags $ldflags "$blddir"/*.o -o "$out"
 }
 
 apply_patches() {
@@ -334,6 +412,7 @@ apply_patches() {
       git apply --reject ../patches/mingw-winpthreads-arm64-ctor.patch
   execute "" "Failed to apply mingw-headers.patch" \
       git apply --reject ../patches/mingw-headers.patch
+  apply_uasm_patches
   execute "" "Unable to mark patches as applied" \
       touch "$SRC_PATH/patches/applied_patches"
   printf "${GRE}Done patching sources!${c0}\n"
@@ -360,11 +439,12 @@ git_ref() {
 # $1 = arch, $2 = install prefix, $3 = arch-relevant flag lines (KEY=value\n...)
 write_version_file() {
   local arch="$1" prefix="$2" flag_lines="$3"
-  local mingw_ref gcc_ref binutils_ref config_guess_ver
+  local mingw_ref gcc_ref binutils_ref uasm_ref config_guess_ver
 
   mingw_ref=$(git_ref "$SRC_PATH/mingw-w64" "$MINGW_W64_BRANCH")
   gcc_ref=$(git_ref "$SRC_PATH/gcc" "$GCC_BRANCH")
   binutils_ref=$(git_ref "$SRC_PATH/binutils" "$BINUTILS_BRANCH")
+  uasm_ref=$(git_ref "$SRC_PATH/uasm" "$UASM_BRANCH")
   config_guess_ver=$(grep -m1 '^timestamp=' "$SRC_PATH/config.guess" | cut -d"'" -f2)
 
   cat > "$prefix/VERSION.txt" <<EOF
@@ -375,6 +455,8 @@ MinGW Version: $mingw_ref
 GCC Version: $gcc_ref
 
 Binutils Version: $binutils_ref
+
+UASM Version: $uasm_ref
 
 config.guess Version: $config_guess_ver
 
@@ -857,6 +939,14 @@ USE_AVX512=$avx512"
       -DMV_SIMD="\"$_mv_simd\"" -DMV_EXCEPTIONS="\"$_mv_exc\"" \
       "$HERE/assets/src/mingw-ver.cc" -o "$prefix/bin/mingw-ver"
 
+  # UASM -> uasm, the MASM-compatible assembler (see build_uasm). A native Linux
+  # binary built by the host's cc, like the tools above. An x86 assembler, so
+  # pointless in a toolchain that targets arm64.
+  if [ "$arch" != "aarch64" ]; then
+    build_uasm "$arch" cc __UNIX__ "$OPT_FLAGS" "$STRIP_FLAG" \
+        "$bld_path/uasm" "$prefix/bin/uasm"
+  fi
+
   copy_extra_files "$arch" "$prefix"
   write_version_file "$arch" "$prefix" "$VERSION_FLAGS"
   log "${GRE}Done building for arch ${CYA}$arch ${c0}\n"
@@ -1107,6 +1197,34 @@ while :; do
     --mingw-branch=)
         arg_error "'--mingw-branch' requires a non-empty option argument"
         ;;
+    --uasm-url)
+        if [ "$2" ]; then
+          UASM_URL="$2"
+          shift
+        else
+          arg_error "'--uasm-url' requires a non-empty option argument"
+        fi
+        ;;
+    --uasm-url=?*)
+        UASM_URL=${1#*=}
+        ;;
+    --uasm-url=)
+        arg_error "'--uasm-url' requires a non-empty option argument"
+        ;;
+    --uasm-branch)
+        if [ "$2" ]; then
+          UASM_BRANCH="$2"
+          shift
+        else
+          arg_error "'--uasm-branch' requires a non-empty option argument"
+        fi
+        ;;
+    --uasm-branch=?*)
+        UASM_BRANCH=${1#*=}
+        ;;
+    --uasm-branch=)
+        arg_error "'--uasm-branch' requires a non-empty option argument"
+        ;;
     --win32-winnt)
         if [ "$2" ]; then
           WIN32_WINNT="$2"
@@ -1252,7 +1370,7 @@ fi
 TOTAL_STEPS=0
 
 if [ ! "$CACHED_SOURCES" ]; then
-  TOTAL_STEPS=$((TOTAL_STEPS + 4))
+  TOTAL_STEPS=$((TOTAL_STEPS + 5))
 fi
 
 if [ "$ENABLE_THREADS" ]; then
@@ -1263,6 +1381,8 @@ fi
 
 THREADS_STEPS=$((THREADS_STEPS * NUM_BUILDS))
 BUILD_STEPS=$((19 * NUM_BUILDS))
+# plus one UASM step per x86 arch (skipped for arm64)
+BUILD_STEPS=$(( BUILD_STEPS + NUM_BUILDS - ${BUILD_ARM64:-0} ))
 
 # one GCC-prerequisites download step (runs once, not per-arch): always on a
 # fresh clone, or on cached sources only if they aren't already present
@@ -1280,7 +1400,7 @@ else
 fi
 
 if [ "$JUST_SOURCES" ]; then
-  TOTAL_STEPS=4
+  TOTAL_STEPS=5
 else
   TOTAL_STEPS=$((TOTAL_STEPS + PREREQ_STEPS + THREADS_STEPS + BUILD_STEPS + PACKAGE_STEPS))
 fi
@@ -1329,6 +1449,7 @@ fi
 BUILD=$(sh "$SRC_PATH/config.guess")
 
 download_gcc_deps
+ensure_uasm_source
 
 ADD_TO_PATH=()
 

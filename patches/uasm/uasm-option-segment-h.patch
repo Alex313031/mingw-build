@@ -1,0 +1,12 @@
+diff --git a/option.c b/option.c
+index 1157bfb..5515cdc 100644
+--- a/option.c
++++ b/option.c
+@@ -22,6 +22,7 @@ extern void CreateMacroLibCases64(void);
+ #include "proc.h"
+ #include "equate.h"
+ #include "cpumodel.h"
++#include "segment.h" /* DefineFlatGroup() */
+ #include "fastpass.h"
+ 
+ /* prototypes */

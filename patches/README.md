@@ -60,6 +60,10 @@ A notable exception is the mingw-rand_s-win2k.patch, which I made myself for Min
 
 [gdb-alternate-main.patch](./binutils-gdb/gdb-alternate-main.patch) - Allows [GDB](https://sourceware.org/gdb/) to pick up Win32 specific entry point function names like __wWinMain__, __mainCRTStartup__, etc.
 
+### UASM
+
+[uasm-option-segment-h.patch](./uasm/uasm-option-segment-h.patch) - UASM 2.62's `option.c` calls `DefineFlatGroup()` without including `segment.h`. That is an implicit function declaration, which GCC 14 and newer reject, so the build stops there without it. Applied by the GCC scripts only, which are the ones that build UASM.
+
 ### LLVM
 
 [compiler-rt-emutls-pre-vista.patch](./llvm/compiler-rt-emutls-pre-vista.patch) - Replaces Vista+ [InitOnceExecuteOnce](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-initonceexecuteonce)
